@@ -12,6 +12,8 @@ public interface AppConfigDao {
     List<AppConfig> selectByGroup(String group);
     /** 按 key 查询 */
     AppConfig selectByKey(String configKey);
+    /** 在事务内锁定待修改的配置，保证按现有内容合并。 */
+    AppConfig selectByKeyForUpdate(String configKey);
     /** 按多个 key 查询 */
     List<AppConfig> selectByKeys(List<String> keys);
     /** 查询公开且启用的配置（小程序用） */

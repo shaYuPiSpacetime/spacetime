@@ -3,6 +3,8 @@ package com.spacetime.admin.service.impl;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.spacetime.admin.dto.request.AppConfigBatchReq;
 import com.spacetime.admin.dto.response.AppConfigVO;
 import com.spacetime.admin.service.AppConfigAdminService;
@@ -24,6 +26,7 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -44,6 +47,8 @@ public class AppConfigAdminServiceImpl implements AppConfigAdminService {
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final String EDUCATION_SLA_HOURS_KEY = "prd01.audit.education.sla_hours";
     private static final String PROFILE_FIELD_SETTINGS_KEY = "prd01.profile.fieldSettings";
+    /** 管理页可能只编辑部分文案，按 copyKey 合并这两组配置。 */
+    private static final Set<String> COPY_CONFIG_KEYS = Set.of("prd01.copy.rules", "prd01.text.length.rules");
     private static final Set<String> FIXED_VISIBLE_PROFILE_FIELDS = Set.of(
             "gender", "birthday", "identityType", "identity", "educationLevel",
             "locationProvince", "locationCity",
@@ -75,19 +80,26 @@ public class AppConfigAdminServiceImpl implements AppConfigAdminService {
         List<Map<String, Object>> fallbackChanges = new ArrayList<>();
         for (AppConfigBatchReq.AppConfigItem item : req.getItems()) {
             validateConfigType(item);
-            AppConfig before = appConfigDao.selectByKey(item.getConfigKey());
+            boolean mergeCopy = COPY_CONFIG_KEYS.contains(item.getConfigKey());
+            AppConfig before = mergeCopy
+                    ? appConfigDao.selectByKeyForUpdate(item.getConfigKey())
+                    : appConfigDao.selectByKey(item.getConfigKey());
             String beforeValue = before == null ? null : before.getConfigValue();
-            if (!Objects.equals(beforeValue, item.getConfigValue())) {
+            String afterValue = mergeCopy ? mergeCopyConfig(beforeValue, item.getConfigValue()) : item.getConfigValue();
+            if (!Objects.equals(beforeValue, afterValue)) {
                 fallbackChanges.add(Map.of(
                         "configKey", item.getConfigKey(),
                         "label", StringUtils.hasText(item.getRemark()) ? item.getRemark() : item.getConfigKey(),
                         "beforeValue", beforeValue == null ? "-" : beforeValue,
-                        "afterValue", item.getConfigValue() == null ? "-" : item.getConfigValue()
+                        "afterValue", afterValue == null ? "-" : afterValue
                 ));
             }
             AppConfig entity = new AppConfig();
+            if (mergeCopy && before != null) {
+                entity.setId(before.getId());
+            }
             entity.setConfigKey(item.getConfigKey());
-            entity.setConfigValue(item.getConfigValue());
+            entity.setConfigValue(afterValue);
             entity.setConfigGroup(item.getConfigGroup());
             entity.setConfigType(item.getConfigType());
             entity.setPublicVisible(item.getPublicVisible());
@@ -98,6 +110,43 @@ public class AppConfigAdminServiceImpl implements AppConfigAdminService {
         writeLog("APP_CONFIG", null, "BATCH_SAVE", null,
                 logPayload(req, fallbackChanges), req.getChangeReason());
         log.info("app config batch saved: count={}", req.getItems().size());
+    }
+
+    private String mergeCopyConfig(String beforeValue, String patchValue) {
+        if (!StringUtils.hasText(patchValue)) {
+            throw new BusinessException("文案配置必须包含文案列表");
+        }
+        try {
+            JsonNode before = beforeValue == null
+                    ? objectMapper.createArrayNode()
+                    : objectMapper.readTree(beforeValue);
+            JsonNode patch = objectMapper.readTree(patchValue);
+            Map<String, ObjectNode> merged = copyRowsByKey(before);
+            copyRowsByKey(patch).forEach((key, row) -> merged.merge(key, row,
+                    (saved, change) -> saved.deepCopy().setAll(change)));
+
+            ObjectNode result = before instanceof ObjectNode saved ? saved : objectMapper.createObjectNode();
+            ArrayNode rows = result.putArray("rows");
+            merged.values().forEach(rows::add);
+            return objectMapper.writeValueAsString(result);
+        } catch (JsonProcessingException e) {
+            throw new BusinessException("文案配置不是有效的 JSON，请检查已有配置后重试");
+        }
+    }
+
+    private Map<String, ObjectNode> copyRowsByKey(JsonNode config) {
+        JsonNode rows = config == null || config.isArray() ? config : config.path("rows");
+        if (rows == null || !rows.isArray()) {
+            throw new BusinessException("文案配置必须包含文案列表");
+        }
+        Map<String, ObjectNode> byKey = new LinkedHashMap<>();
+        for (JsonNode row : rows) {
+            String key = row.path("copyKey").textValue();
+            if (!(row instanceof ObjectNode item) || !StringUtils.hasText(key) || byKey.putIfAbsent(key, item) != null) {
+                throw new BusinessException("文案键不能为空或重复");
+            }
+        }
+        return byKey;
     }
 
     /** 生成配置变更日志 JSON。复杂配置由前端传入明细，普通配置由后端按 key 兜底生成。 */

@@ -35,6 +35,13 @@ public class AppConfigDaoImpl implements AppConfigDao {
     }
 
     @Override
+    public AppConfig selectByKeyForUpdate(String configKey) {
+        return appConfigMapper.selectOne(new LambdaQueryWrapper<AppConfig>()
+                .eq(AppConfig::getConfigKey, configKey)
+                .last("FOR UPDATE"));
+    }
+
+    @Override
     public List<AppConfig> selectByKeys(List<String> keys) {
         if (keys == null || keys.isEmpty()) {
             return List.of();
@@ -58,6 +65,10 @@ public class AppConfigDaoImpl implements AppConfigDao {
 
     @Override
     public void upsert(AppConfig entity) {
+        if (entity.getId() != null) {
+            appConfigMapper.updateById(entity);
+            return;
+        }
         AppConfig existing = selectByKey(entity.getConfigKey());
         if (existing != null) {
             entity.setId(existing.getId());
