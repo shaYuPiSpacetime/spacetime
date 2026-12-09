@@ -56,10 +56,11 @@ test('N-P1-03 户口、学校和枚举使用正确示例', () => {
   assert.equal(sample['学历人群'], 'MAINLAND_GRADUATE');
 });
 
-test('N-P2-04 不提供易过期的年龄或覆盖出生日期推导的星座', () => {
+test('N-P2-04 生日、年龄和星座留空，身份证号使用文本示例', () => {
   assert.equal(sample['年龄'], '');
   assert.equal(sample['星座'], '');
-  assert.equal(sample['出生日期'], '1997-03-06');
+  assert.equal(sample['出生日期'], '');
+  assert.match(sample['身份证号'], /^[0-9]{17}X$/);
   assert.equal(sample['自我介绍'], '我是一个真诚稳定的人，希望你也认真对待关系。');
 });
 
@@ -69,4 +70,5 @@ test('N-P1-05 页面接入统一生成器并告知真实材料和重复保护', 
   assert.match(page, /示例.*真实/);
   assert.match(page, /500/);
   assert.match(page, /手机号.*不覆盖/);
+  assert.match(page, /出生日期由身份证号/);
 });

@@ -3418,7 +3418,8 @@ function WorkflowDialog({
               <span>必填：按后台字段配置校验；资料图片类字段填写对应图片 URL，多个 URL 用英文竖线 | 分隔。</span>
               <span>示例仅说明格式，导入前请替换为真实手机号、本人资料和可访问的材料 URL；example.com 地址不是实际材料。</span>
               <span>单张头像、相册、背景图和语音地址不得超过 500 字符；超长地址请先上传至素材存储，不要截断原地址。</span>
-              <span>手机号已存在时该行失败，不覆盖已有用户；年龄和星座可留空，以出生日期为准。</span>
+              <span>手机号已存在时该行失败，不覆盖已有用户。</span>
+              <span>出生日期由身份证号提取，并据此计算年龄和星座。请将 Excel 的身份证号列设为文本格式，出生日期可留空。</span>
               <span>步骤：1 下载模板 / 2 替换示例资料 / 3 选择 Excel/CSV / 4 确认导入（校验通过的行将直接入库）</span>
               <div className="flex flex-wrap gap-2 pt-1">
                 <Button variant="outline" size="sm" onClick={handleDownloadTemplate}>下载模板</Button>

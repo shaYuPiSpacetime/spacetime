@@ -53,6 +53,7 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 
 import java.time.LocalDateTime;
 import java.time.LocalDate;
+import java.time.Period;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -812,25 +813,54 @@ class AppUserAdminServiceImplTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "99"})
-    @DisplayName("导入年龄为空或与生日不符时以生日计算周岁")
-    void shouldDeriveImportedAgeFromBirthday(String age) {
-        mockImportRequiredFields(List.of(fieldSetting("phone", "手机号", true, true)));
-        LocalDate birthday = LocalDate.now().minusYears(30).minusDays(1);
-        service.previewImport("age.csv", "手机号,出生日期,年龄\n13900003333," + birthday + "," + age);
+    @ValueSource(strings = {"", "35490", "1990-01-01"})
+    @DisplayName("导入生日、周岁和星座以身份证号为准")
+    void shouldDeriveImportedBirthdayFromIdCard(String uploadedBirthday) {
+        mockImportRequiredFields(List.of(
+                fieldSetting("phone", "手机号", true, true),
+                fieldSetting("birthday", "出生日期", true, true)));
+        ImportBatchVO result = service.previewImport("birthday.xlsx",
+                "手机号,身份证号,出生日期,年龄,星座\n13900003333,33010619970306001x,"
+                        + uploadedBirthday + ",99,金牛座");
+
+        assertThat(result.getImportedCount()).isEqualTo(1);
         ArgumentCaptor<AppUser> captor = ArgumentCaptor.forClass(AppUser.class);
         verify(appUserDao).insert(captor.capture());
-        assertThat(captor.getValue().getAge()).isEqualTo(30);
+        LocalDate birthday = LocalDate.of(1997, 3, 6);
+        assertThat(captor.getValue().getBirthday()).isEqualTo(birthday);
+        assertThat(captor.getValue().getAge()).isEqualTo(Period.between(birthday, LocalDate.now()).getYears());
+        assertThat(captor.getValue().getZodiac()).isEqualTo("双鱼座");
     }
 
     @Test
-    @DisplayName("无生日的历史导入保持年龄字段兼容")
+    @DisplayName("未提供身份证号时不采用表格生日，保留旧数据年龄兼容")
     void shouldPreserveImportedAgeWithoutBirthday() {
         mockImportRequiredFields(List.of(fieldSetting("phone", "手机号", true, true)));
-        service.previewImport("age.csv", "手机号,年龄\n13900003333,29");
+        service.previewImport("age.csv", "手机号,年龄,出生日期\n13900003333,29,1997-03-06");
         ArgumentCaptor<AppUser> captor = ArgumentCaptor.forClass(AppUser.class);
         verify(appUserDao).insert(captor.capture());
+        assertThat(captor.getValue().getBirthday()).isNull();
         assertThat(captor.getValue().getAge()).isEqualTo(29);
+    }
+
+    @Test
+    @DisplayName("身份证日期异常或缺失导致必填生日无法推导时拒绝该行")
+    void shouldRejectImportWhenRequiredBirthdayCannotBeDerived() {
+        mockImportRequiredFields(List.of(
+                fieldSetting("phone", "手机号", true, true),
+                fieldSetting("birthday", "出生日期", true, true)));
+        ImportBatchVO result = service.previewImport("birthday.csv", """
+                手机号,身份证号,出生日期
+                13900003331,33010619970230001X,1997-03-06
+                13900003332,3.30106199703060E17,1997-03-06
+                13900003333,,1997-03-06
+                """);
+
+        assertThat(result.getFailCount()).isEqualTo(3);
+        assertThat(result.getErrorSummaryJson())
+                .contains("第2行", "第3行", "第4行", "身份证号中的出生日期无效", "请提供身份证号")
+                .doesNotContain("33010619970230001X");
+        verify(appUserDao, never()).insert(any());
     }
 
     @ParameterizedTest

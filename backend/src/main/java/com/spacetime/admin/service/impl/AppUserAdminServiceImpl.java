@@ -58,6 +58,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Period;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -71,6 +72,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -84,6 +86,7 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
 
     /** 时间格式化器 */
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final Pattern IMPORT_ID_CARD_PATTERN = Pattern.compile("[1-9][0-9]{5}(18|19|20)[0-9]{9}[0-9Xx]");
     private static final String COMMERCIAL_USER_VIEW = "commercial:user:view";
     private static final List<String> LIST_AUDIT_TYPES = List.of(
             AppUserAuditTypeEnum.REAL_NAME.getCode(),
@@ -1176,7 +1179,11 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
             int rowNo = index + 1;
             Map<String, String> rowData = importRowData(headers, parseCsvLine(lines.get(index)));
             String error = normalizeImportRowValues(rowData, regionResolver);
+            String rawJson = toJsonObject(rowData);
             String phone = rowData.getOrDefault("phone", "");
+            if (error == null) {
+                error = normalizeImportBirthday(rowData);
+            }
             if (error == null) {
                 error = validateImportRequired(rowData, requiredFields);
             }
@@ -1192,7 +1199,6 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
             if (error == null) {
                 error = validateImportMediaUrls(rowData);
             }
-            String rawJson = toJsonObject(rowData);
             if (error == null) {
                 success++;
                 rows.add(new ImportRowResult(rowNo, rawJson, "VALID", null, rowData));
@@ -1435,7 +1441,8 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         user.setFirstLoginCompleted(1);
         user.setNickname(value(rowData, "nickname"));
         user.setGender(value(rowData, "gender"));
-        user.setBirthday(parseDate(value(rowData, "birthday")));
+        String birthday = value(rowData, "birthday");
+        user.setBirthday(StrUtil.isBlank(birthday) ? null : LocalDate.parse(birthday));
         if (user.getBirthday() == null) {
             user.setAge(parseInt(value(rowData, "age")));
         } else {
@@ -1623,15 +1630,27 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
         }
     }
 
-    private LocalDate parseDate(String value) {
-        if (StrUtil.isBlank(value)) {
+    private String normalizeImportBirthday(Map<String, String> rowData) {
+        // 保留原始单元格用于导入排查，用户生日只使用证件号中的日期。
+        rowData.remove("birthday");
+        String idCard = value(rowData, "idCard");
+        if (StrUtil.isBlank(idCard)) {
             return null;
         }
+        if (!IMPORT_ID_CARD_PATTERN.matcher(idCard).matches()) {
+            return "身份证号格式不正确，请按文本填写完整的18位身份证号";
+        }
+        LocalDate birthday;
         try {
-            return LocalDate.parse(value.trim());
-        } catch (Exception e) {
-            return null;
+            birthday = LocalDate.parse(idCard.substring(6, 14), DateTimeFormatter.BASIC_ISO_DATE);
+        } catch (DateTimeParseException e) {
+            return "身份证号中的出生日期无效";
         }
+        if (birthday.isAfter(LocalDate.now())) {
+            return "身份证号中的出生日期无效";
+        }
+        rowData.put("birthday", birthday.toString());
+        return null;
     }
 
     private String hashPhone(String phone) {
@@ -1668,6 +1687,9 @@ public class AppUserAdminServiceImpl implements AppUserAdminService {
     private String validateImportRequired(Map<String, String> rowData, Map<String, String> requiredFields) {
         for (Map.Entry<String, String> entry : requiredFields.entrySet()) {
             if (StrUtil.isBlank(rowData.get(entry.getKey()))) {
+                if ("birthday".equals(entry.getKey())) {
+                    return "出生日期为必填项，请提供身份证号";
+                }
                 return entry.getValue() + "不能为空";
             }
         }
